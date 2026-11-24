@@ -12,7 +12,8 @@
 #include <random>
 #include <unordered_set>
 #include <utility>
-
+#include <fstream>
+#include <nlohmann/json.hpp>
 
 using namespace std;
 
@@ -128,16 +129,14 @@ public:
         for (Airport* a : Airports) delete a;
     }
 
-    void AddAirport(const std::string& iata) {
+    void CreateAirport(double X, double Y, const std::string& name, const std::string& iata) {
         for (Airport* a : Airports)
             if (a->IATAcode == iata)
                 throw std::runtime_error("Duplicate airport code");
-        Airports.push_back(new Airport(iata));
+        Airports.push_back(new Airport(X, Y, name, iata));
     }
 
-    void CreateFlight(const std::string& airport1, const std::string& airport2,
-                      double time, double cost,
-                      const Airline& airline, int flightCodeNo) {
+    void CreateFlight(const std::string& airport1, const std::string& airport2, double time, double cost, const Airline& airline, int flightCodeNo) {
         for (Flight* f : Flights)
             if (f->airline.AirlineCode == airline.AirlineCode &&
                 f->flightCodeNo == flightCodeNo)
@@ -346,6 +345,92 @@ public:
         }
         throw std::runtime_error("Airport not found, can't be deleted");
     }
+
+   void saveToJson(const std::string& filename) {
+    using nlohmann::json;
+
+    json data = {
+        {"airports", json::array()},
+        {"flights", json::array()}
+    };
+
+    for (const Airport* airport : Airports) {
+        data["airports"].push_back({
+            {"name", airport->name},
+            {"iata", airport->IATAcode},
+            {"coordinates", {airport->coordinates[0], airport->coordinates[1]}}
+        });
+    }
+
+    for (const Flight* flight : Flights) {
+        data["flights"].push_back({
+            {"airport1", flight->Airport1->IATAcode},
+            {"airport2", flight->Airport2->IATAcode},
+            {"time", flight->timeOfFlight},
+            {"cost", flight->costOfFlight},
+            {"airline", {
+                {"name", flight->airline.AirlineName},
+                {"code", flight->airline.AirlineCode}
+            }},
+            {"flightCodeNo", flight->flightCodeNo}
+        });
+    }
+
+    const std::string contents = data.dump();
+    std::ofstream out(filename);
+    if (!out) {
+        throw std::runtime_error("Cannot open JSON file for writing: " + filename);
+    }
+
+    out << contents << '\n';
+    out.close();
+    if (!out) {
+        throw std::runtime_error("Cannot write JSON file: " + filename);
+    }
+}
+
+void loadFromJson(const std::string& filename) {
+    using nlohmann::json;
+
+    std::ifstream in(filename);
+    if (!in) {
+        throw std::runtime_error("Cannot open JSON file for reading: " + filename);
+    }
+
+    const json data = json::parse(in);
+    const json& airports = data.at("airports");
+    const json& flights = data.at("flights");
+    if (!airports.is_array() || !flights.is_array()) {
+        throw std::runtime_error("JSON must contain airports and flights arrays");
+    }
+
+    Map loaded;
+    for (const json& airport : airports) {
+        const json& coordinates = airport.at("coordinates");
+        if (!coordinates.is_array() || coordinates.size() != 2) {
+            throw std::runtime_error("Airport coordinates must contain two numbers");
+        }
+
+        loaded.CreateAirport(coordinates.at(0).get<double>(),
+                             coordinates.at(1).get<double>(),
+                             airport.at("name").get<std::string>(),
+                             airport.at("iata").get<std::string>());
+    }
+
+    for (const json& flight : flights) {
+        const json& airline = flight.at("airline");
+        loaded.CreateFlight(flight.at("airport1").get<std::string>(),
+                            flight.at("airport2").get<std::string>(),
+                            flight.at("time").get<double>(),
+                            flight.at("cost").get<double>(),
+                            Airline(airline.at("name").get<std::string>(),
+                                    airline.at("code").get<std::string>()),
+                            flight.at("flightCodeNo").get<int>());
+    }
+
+    Airports.swap(loaded.Airports);
+    Flights.swap(loaded.Flights);
+}
 
 private:
     std::vector<Airport*> Airports;
