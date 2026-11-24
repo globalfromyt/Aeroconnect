@@ -13,7 +13,9 @@
 #include <unordered_set>
 #include <utility>
 #include <fstream>
-#include <nlohmann/json.hpp>
+#include <iomanip>
+#include <limits>
+#include <locale>
 
 using namespace std;
 
@@ -346,90 +348,224 @@ public:
         throw std::runtime_error("Airport not found, can't be deleted");
     }
 
-   void saveToJson(const std::string& filename) {
-    using nlohmann::json;
-
-    json data = {
-        {"airports", json::array()},
-        {"flights", json::array()}
+    void PrintInfo(const std::string& airportNameOrCode = "", std::ostream& out = std::cout) const {
+    const auto printAirport = [&out](const Airport& airport) {
+        out << airport.name << " (" << airport.IATAcode << ")"
+            << " | Coordinates: (" << airport.coordinates[0]
+            << ", " << airport.coordinates[1] << ")\n";
     };
 
+    const auto printFlight = [&out](const Flight& flight) {
+        out << "  " << flight.airline.AirlineCode << flight.flightCodeNo
+            << " (" << flight.airline.AirlineName << "): "
+            << flight.Airport1->IATAcode << " <-> "
+            << flight.Airport2->IATAcode
+            << " | Time: " << flight.timeOfFlight
+            << " | Cost: " << flight.costOfFlight << '\n';
+    };
+
+    if (airportNameOrCode.empty()) {
+        out << "Airports (" << Airports.size() << "):\n";
+        for (const Airport* airport : Airports) {
+            printAirport(*airport);
+        }
+
+        out << "Flights (" << Flights.size() << "):\n";
+        for (const Flight* flight : Flights) {
+            printFlight(*flight);
+        }
+        return;
+    }
+
+    const Airport* selected = nullptr;
     for (const Airport* airport : Airports) {
-        data["airports"].push_back({
-            {"name", airport->name},
-            {"iata", airport->IATAcode},
-            {"coordinates", {airport->coordinates[0], airport->coordinates[1]}}
-        });
+        if (airport->IATAcode == airportNameOrCode) {
+            selected = airport;
+            break;
+        }
+        if (airport->name == airportNameOrCode) {
+            selected = airport;
+        }
     }
 
+    if (!selected) {
+        throw std::runtime_error("Airport not found: " + airportNameOrCode);
+    }
+
+    printAirport(*selected);
+    out << "Connected flights:\n";
+
+    bool hasFlights = false;
     for (const Flight* flight : Flights) {
-        data["flights"].push_back({
-            {"airport1", flight->Airport1->IATAcode},
-            {"airport2", flight->Airport2->IATAcode},
-            {"time", flight->timeOfFlight},
-            {"cost", flight->costOfFlight},
-            {"airline", {
-                {"name", flight->airline.AirlineName},
-                {"code", flight->airline.AirlineCode}
-            }},
-            {"flightCodeNo", flight->flightCodeNo}
-        });
+        if (flight->Airport1 == selected || flight->Airport2 == selected) {
+            printFlight(*flight);
+            hasFlights = true;
+        }
     }
 
-    const std::string contents = data.dump();
-    std::ofstream out(filename);
-    if (!out) {
-        throw std::runtime_error("Cannot open JSON file for writing: " + filename);
-    }
-
-    out << contents << '\n';
-    out.close();
-    if (!out) {
-        throw std::runtime_error("Cannot write JSON file: " + filename);
+    if (!hasFlights) {
+        out << "  None\n";
     }
 }
 
-void loadFromJson(const std::string& filename) {
-    using nlohmann::json;
-
+void LoadFromFile(const std::string& filename) {
     std::ifstream in(filename);
     if (!in) {
-        throw std::runtime_error("Cannot open JSON file for reading: " + filename);
+        throw std::runtime_error("Cannot open map file for reading: " + filename);
     }
-
-    const json data = json::parse(in);
-    const json& airports = data.at("airports");
-    const json& flights = data.at("flights");
-    if (!airports.is_array() || !flights.is_array()) {
-        throw std::runtime_error("JSON must contain airports and flights arrays");
-    }
+    in.imbue(std::locale::classic());
 
     Map loaded;
-    for (const json& airport : airports) {
-        const json& coordinates = airport.at("coordinates");
-        if (!coordinates.is_array() || coordinates.size() != 2) {
-            throw std::runtime_error("Airport coordinates must contain two numbers");
+
+    const auto invalid = [&](const std::string& reason) {
+        throw std::runtime_error("Invalid map file '" + filename + "': " + reason);
+    };
+
+    // Each field must end at whitespace or EOF. This prevents malformed
+    // input such as 12.3.4 from being read as two separate numbers.
+    const auto readField = [&](auto&& value) {
+        if (!(in >> value)) {
+            invalid("missing or malformed field");
         }
+        if (!in.eof()) {
+            const int next = in.peek();
+            if (next != std::char_traits<char>::eof() &&
+                !std::isspace(static_cast<char>(next), std::locale::classic())) {
+                invalid("missing whitespace between fields");
+            }
+        }
+    };
 
-        loaded.CreateAirport(coordinates.at(0).get<double>(),
-                             coordinates.at(1).get<double>(),
-                             airport.at("name").get<std::string>(),
-                             airport.at("iata").get<std::string>());
+    const auto readQuoted = [&](std::string& value) {
+        in >> std::ws;
+        if (in.peek() != '"') {
+            invalid("expected a quoted string");
+        }
+        readField(std::quoted(value));
+    };
+
+    const auto expect = [&](const char* expected) {
+        std::string token;
+        readField(token);
+        if (token != expected) {
+            invalid(std::string("expected ") + expected);
+        }
+    };
+
+    const auto readCount = [&]() {
+        long long count = 0;
+        readField(count);
+        if (count < 0) {
+            invalid("record count cannot be negative");
+        }
+        return count;
+    };
+
+    expect("AIRLINE_MAP_V1");
+    expect("AIRPORTS");
+    const long long airportCount = readCount();
+
+    for (long long i = 0; i < airportCount; ++i) {
+        expect("A");
+
+        std::string name, iata;
+        double x = 0.0, y = 0.0;
+        readQuoted(name);
+        readQuoted(iata);
+        readField(x);
+        readField(y);
+
+        if (!std::isfinite(x) || !std::isfinite(y)) {
+            invalid("airport coordinates must be finite");
+        }
+        loaded.CreateAirport(x, y, name, iata);
     }
 
-    for (const json& flight : flights) {
-        const json& airline = flight.at("airline");
-        loaded.CreateFlight(flight.at("airport1").get<std::string>(),
-                            flight.at("airport2").get<std::string>(),
-                            flight.at("time").get<double>(),
-                            flight.at("cost").get<double>(),
-                            Airline(airline.at("name").get<std::string>(),
-                                    airline.at("code").get<std::string>()),
-                            flight.at("flightCodeNo").get<int>());
+    expect("FLIGHTS");
+    const long long flightCount = readCount();
+
+    for (long long i = 0; i < flightCount; ++i) {
+        expect("F");
+
+        std::string airport1, airport2, airlineName, airlineCode;
+        int flightCodeNo = 0;
+        double time = 0.0, cost = 0.0;
+
+        readQuoted(airport1);
+        readQuoted(airport2);
+        readQuoted(airlineName);
+        readQuoted(airlineCode);
+        readField(flightCodeNo);
+        readField(time);
+        readField(cost);
+
+        if (!std::isfinite(time) || !std::isfinite(cost)) {
+            invalid("flight time and cost must be finite");
+        }
+        loaded.CreateFlight(airport1, airport2, time, cost,
+                            Airline(airlineName, airlineCode), flightCodeNo);
     }
 
+    expect("END");
+    if (!in.eof()) {
+        in >> std::ws;
+    }
+    if (in.bad() || !in.eof()) {
+        invalid("unexpected data after END or a file read error");
+    }
+
+    // After the swap, loaded owns the old map and its destructor deletes it.
     Airports.swap(loaded.Airports);
     Flights.swap(loaded.Flights);
+}
+
+void SaveToFile(const std::string& filename) {
+    // Validate before opening the file, since opening it truncates it.
+    for (const Airport* airport : Airports) {
+        if (!std::isfinite(airport->coordinates[0]) ||
+            !std::isfinite(airport->coordinates[1])) {
+            throw std::runtime_error("Cannot save non-finite airport coordinates");
+        }
+    }
+    for (const Flight* flight : Flights) {
+        if (!std::isfinite(flight->timeOfFlight) ||
+            !std::isfinite(flight->costOfFlight)) {
+            throw std::runtime_error("Cannot save non-finite flight time or cost");
+        }
+    }
+
+    std::ofstream out(filename);
+    if (!out) {
+        throw std::runtime_error("Cannot open map file for writing: " + filename);
+    }
+    out.imbue(std::locale::classic());
+    out << std::setprecision(std::numeric_limits<double>::max_digits10);
+
+    out << "AIRLINE_MAP_V1\n";
+    out << "AIRPORTS " << Airports.size() << '\n';
+    for (const Airport* airport : Airports) {
+        out << "A " << std::quoted(airport->name) << ' '
+            << std::quoted(airport->IATAcode) << ' '
+            << airport->coordinates[0] << ' '
+            << airport->coordinates[1] << '\n';
+    }
+
+    out << "FLIGHTS " << Flights.size() << '\n';
+    for (const Flight* flight : Flights) {
+        out << "F " << std::quoted(flight->Airport1->IATAcode) << ' '
+            << std::quoted(flight->Airport2->IATAcode) << ' '
+            << std::quoted(flight->airline.AirlineName) << ' '
+            << std::quoted(flight->airline.AirlineCode) << ' '
+            << flight->flightCodeNo << ' '
+            << flight->timeOfFlight << ' '
+            << flight->costOfFlight << '\n';
+    }
+
+    out << "END\n";
+    out.close();  // Check for failures during the final flush as well.
+    if (!out) {
+        throw std::runtime_error("Failed to write map file: " + filename);
+    }
 }
 
 private:
