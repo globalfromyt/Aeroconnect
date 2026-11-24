@@ -17,20 +17,105 @@
 using namespace std;
 
 class Airline {
+public:
+    std::string AirlineCode;
+    std::string AirlineName;
 
+    Airline(std::string name, std::string code)
+        : AirlineCode(code), AirlineName(name) {}
 };
 
 class Airport {
+public:
+    std::string name;
+    std::string IATAcode;
+    double coordinates[2];
 
+    Airport(double X, double Y, std::string name, std::string IATAcode)
+        : name(name), IATAcode(IATAcode) {
+        coordinates[0] = X;
+        coordinates[1] = Y;
+    }
+
+    Airport(std::string IATAcode)
+        : name(""), IATAcode(IATAcode) {
+        coordinates[0] = 0.0;
+        coordinates[1] = 0.0;
+    }
 };
 
 class Flight {
+public:
+    Airport* Airport1;
+    Airport* Airport2;
+    double timeOfFlight;
+    double costOfFlight;
+    Airline airline;
+    int flightCodeNo;
 
+    Flight(Airport* airport1, Airport* airport2, double time, double cost, Airline airline, int flightCodeNo)
+        : Airport1(airport1), Airport2(airport2), timeOfFlight(time),
+          costOfFlight(cost), airline(airline), flightCodeNo(flightCodeNo) {}
 };
 
 class Route {
+public:
+    std::vector<Airport*> Airports;
+    std::vector<Flight*> Flights;
 
+    Route(Airport* startingAirport) {
+        if (startingAirport == nullptr) {
+            throw std::runtime_error("Starting airport cannot be null");
+        }
+        Airports.push_back(startingAirport);
+    }
+
+    void PushFlight(Flight* flight) {
+        if (flight == nullptr) {
+            throw std::runtime_error("Cannot push null flight");
+        }
+
+        Airport* lastAirport = Airports.back();
+
+        if (flight->Airport1 != lastAirport && flight->Airport2 != lastAirport) {
+            throw std::runtime_error("Cannot push flight that doesn't connect to the last airport");
+        }
+
+        Flights.push_back(flight);
+
+        if (flight->Airport1 == lastAirport) {
+            Airports.push_back(flight->Airport2);
+        } else {
+            Airports.push_back(flight->Airport1);
+        }
+    }
+
+    void PopLastFlight() {
+        if (Flights.empty()) {
+            throw std::runtime_error("Cannot pop flight off of empty route stack");
+        }
+
+        Flights.pop_back();
+        Airports.pop_back();
+    }
+
+    double GetTotalFlightTime() {
+        double totalTime = 0.0;
+        for (Flight* f : Flights) {
+            totalTime += f->timeOfFlight;
+        }
+        return totalTime;
+    }
+
+    double GetTotalCost() {
+        double totalCost = 0.0;
+        for (Flight* f : Flights) {
+            totalCost += f->costOfFlight;
+        }
+        return totalCost;
+    }
 };
+
 
 class Map {
 public:
@@ -43,16 +128,16 @@ public:
         for (Airport* a : Airports) delete a;
     }
 
-    void CreateAirport(double X, double Y, const std::string& name, const std::string& iata) {
+    void AddAirport(const std::string& iata) {
         for (Airport* a : Airports)
             if (a->IATAcode == iata)
                 throw std::runtime_error("Duplicate airport code");
-            if (a->name == name)
-                throw std::runtime_error("Duplicate airport name");
-        Airports.push_back(new Airport(X, Y, name, iata));
+        Airports.push_back(new Airport(iata));
     }
 
-    void CreateFlight(const std::string& airport1, const std::string& airport2, double time, double cost, const Airline& airline, int flightCodeNo) {
+    void CreateFlight(const std::string& airport1, const std::string& airport2,
+                      double time, double cost,
+                      const Airline& airline, int flightCodeNo) {
         for (Flight* f : Flights)
             if (f->airline.AirlineCode == airline.AirlineCode &&
                 f->flightCodeNo == flightCodeNo)
@@ -262,14 +347,6 @@ public:
         throw std::runtime_error("Airport not found, can't be deleted");
     }
 
-    Route FindFastestRoute(const std::string& airport1code, const std::string& airport2code) {
-        return Dijkstra(airport1code, airport2code, false);
-    }
-
-    Route FindCheapestRoute(const std::string& airport1code, const std::string& airport2code) {
-        return Dijkstra(airport1code, airport2code, true);
-    }
-
 private:
     std::vector<Airport*> Airports;
     std::vector<Flight*> Flights;
@@ -286,116 +363,6 @@ private:
         Airport* temp = *it;
         Airports.erase(it);
         delete temp;
-    }
-
-
-
-    Route Dijkstra(const std::string& airport1code, const std::string& airport2code, bool weighByCost) const {
-        using Index = std::vector<Airport*>::size_type;
-        const Index n = Airports.size();
-
-        // Use n as the sentinel for "not found."
-        Index start = n;
-        Index destination = n;
-
-        for (Index i = 0; i < n; ++i) {
-            if (Airports[i]->IATAcode == airport1code) {
-                start = i;
-            }
-            if (Airports[i]->IATAcode == airport2code) {
-                destination = i;
-            }
-        }
-
-        if (start == n) {
-            throw std::runtime_error("Airport not found: " + airport1code);
-        }
-        if (destination == n) {
-            throw std::runtime_error("Airport not found: " + airport2code);
-        }
-
-        if (start == destination) {
-            return Route(Airports[start]);
-        }
-
-        const auto weightOf = [weighByCost](const Flight* flight) -> double {
-            return weighByCost ? flight->costOfFlight : flight->timeOfFlight;
-        };
-
-        // Dijkstra requires nonnegative edge weights.
-        for (const Flight* flight : Flights) {
-            if (weightOf(flight) < 0.0) {
-                throw std::runtime_error(
-                    "Dijkstra's algorithm requires nonnegative flight weights");
-            }
-        }
-
-        std::vector<double> distance(n, 0.0);
-        std::vector<bool> reached(n, false);
-        std::vector<bool> settled(n, false);
-        std::vector<Index> previousAirport(n, n);
-        std::vector<Flight*> previousFlight(n, nullptr);
-
-        reached[start] = true;
-
-        while (true) {
-            Index current = n;
-            for (Index i = 0; i < n; ++i) {
-                if (reached[i] && !settled[i] &&
-                    (current == n || distance[i] < distance[current])) {
-                    current = i;
-                }
-            }
-
-            if (current == n || current == destination) {
-                break;
-            }
-
-            settled[current] = true;
-
-            for (Flight* flight : Flights) {
-                if (flight->Airport1 != Airports[current]) {
-                    continue;
-                }
-
-                // Find the index of this flight's destination airport.
-                Index next = 0;
-                while (next < n && Airports[next] != flight->Airport2) {
-                    ++next;
-                }
-
-                if (next == n || settled[next]) {
-                    continue;
-                }
-
-                const double candidate = distance[current] + weightOf(flight);
-                if (!reached[next] || candidate < distance[next]) {
-                    distance[next] = candidate;
-                    reached[next] = true;
-                    previousAirport[next] = current;
-                    previousFlight[next] = flight;
-                }
-            }
-        }
-
-        if (!reached[destination]) {
-            throw std::runtime_error(
-                "No route from " + airport1code + " to " + airport2code);
-        }
-
-        // Backtracking finds flights last-to-first.
-        std::vector<Flight*> reversedFlights;
-        for (Index i = destination; i != start; i = previousAirport[i]) {
-            reversedFlights.push_back(previousFlight[i]);
-        }
-
-        // Push flights into the Route in travel order.
-        Route route(Airports[start]);
-        for (auto it = reversedFlights.rbegin(); it != reversedFlights.rend(); ++it) {
-            route.pushFlight(*it);
-        }
-
-        return route;
     }
 };
 
