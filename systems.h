@@ -200,15 +200,15 @@ public:
         // Pick from 10 x 10 x 10 unique names. Within each group every
         // initial is different, so each combination also has a unique code.
         static const char* const prefixes[] = {
-            "Ael", "Bryn", "Caer", "Dra", "Eld", "Faer", "Glyn", "Hyl", "Ith", "Jor"
+            "Ash", "Brook", "Clay", "Dover", "Elm", "Fair", "Glen", "Harp", "Ivy", "Jasper"
         };
         static const char* const middles[] = {
-            "Amber", "Briar", "Cinder", "Dusk", "Ember",
-            "Frost", "Gale", "Mist", "Rune", "Silver"
+            "Auburn", "Birch", "Cedar", "Daisy", "Eagle",
+            "Forest", "Garden", "Maple", "River", "Willow"
         };
         static const char* const suffixes[] = {
-            "Arch", "Bay", "Crest", "Dale", "Fell",
-            "Haven", "Keep", "Moor", "Reach", "Vale"
+            "Airport", "Central", "International", "Gateway", "Metropolitan",
+            "Regional", "Municipal", "Field", "National", "Executive"
         };
         std::vector<int> catalog(1000);
         std::iota(catalog.begin(), catalog.end(), 0);
@@ -422,165 +422,165 @@ public:
     }
 }
 
-void LoadFromFile(const std::string& filename) {
-    std::ifstream in(filename);
-    if (!in) {
-        throw std::runtime_error("Cannot open map file for reading: " + filename);
-    }
-    in.imbue(std::locale::classic());
-
-    Map loaded;
-
-    const auto invalid = [&](const std::string& reason) {
-        throw std::runtime_error("Invalid map file '" + filename + "': " + reason);
-    };
-
-    // Each field must end at whitespace or EOF. This prevents malformed
-    // input such as 12.3.4 from being read as two separate numbers.
-    const auto readField = [&](auto&& value) {
-        if (!(in >> value)) {
-            invalid("missing or malformed field");
+    void LoadFromFile(const std::string& filename) {
+        std::ifstream in(filename);
+        if (!in) {
+            throw std::runtime_error("Cannot open map file for reading: " + filename);
         }
+        in.imbue(std::locale::classic());
+
+        Map loaded;
+
+        const auto invalid = [&](const std::string& reason) {
+            throw std::runtime_error("Invalid map file '" + filename + "': " + reason);
+        };
+
+        // Each field must end at whitespace or EOF. This prevents malformed
+        // input such as 12.3.4 from being read as two separate numbers.
+        const auto readField = [&](auto&& value) {
+            if (!(in >> value)) {
+                invalid("missing or malformed field");
+            }
+            if (!in.eof()) {
+                const int next = in.peek();
+                if (next != std::char_traits<char>::eof() &&
+                    !std::isspace(static_cast<char>(next), std::locale::classic())) {
+                    invalid("missing whitespace between fields");
+                }
+            }
+        };
+
+        const auto readQuoted = [&](std::string& value) {
+            in >> std::ws;
+            if (in.peek() != '"') {
+                invalid("expected a quoted string");
+            }
+            readField(std::quoted(value));
+        };
+
+        const auto expect = [&](const char* expected) {
+            std::string token;
+            readField(token);
+            if (token != expected) {
+                invalid(std::string("expected ") + expected);
+            }
+        };
+
+        const auto readCount = [&]() {
+            long long count = 0;
+            readField(count);
+            if (count < 0) {
+                invalid("record count cannot be negative");
+            }
+            return count;
+        };
+
+        expect("AIRLINE_MAP_V1");
+        expect("AIRPORTS");
+        const long long airportCount = readCount();
+
+        for (long long i = 0; i < airportCount; ++i) {
+            expect("A");
+
+            std::string name, iata;
+            double x = 0.0, y = 0.0;
+            readQuoted(name);
+            readQuoted(iata);
+            readField(x);
+            readField(y);
+
+            if (!std::isfinite(x) || !std::isfinite(y)) {
+                invalid("airport coordinates must be finite");
+            }
+            loaded.CreateAirport(x, y, name, iata);
+        }
+
+        expect("FLIGHTS");
+        const long long flightCount = readCount();
+
+        for (long long i = 0; i < flightCount; ++i) {
+            expect("F");
+
+            std::string airport1, airport2, airlineName, airlineCode;
+            int flightCodeNo = 0;
+            double time = 0.0, cost = 0.0;
+
+            readQuoted(airport1);
+            readQuoted(airport2);
+            readQuoted(airlineName);
+            readQuoted(airlineCode);
+            readField(flightCodeNo);
+            readField(time);
+            readField(cost);
+
+            if (!std::isfinite(time) || !std::isfinite(cost)) {
+                invalid("flight time and cost must be finite");
+            }
+            loaded.CreateFlight(airport1, airport2, time, cost,
+                                Airline(airlineName, airlineCode), flightCodeNo);
+        }
+
+        expect("END");
         if (!in.eof()) {
-            const int next = in.peek();
-            if (next != std::char_traits<char>::eof() &&
-                !std::isspace(static_cast<char>(next), std::locale::classic())) {
-                invalid("missing whitespace between fields");
+            in >> std::ws;
+        }
+        if (in.bad() || !in.eof()) {
+            invalid("unexpected data after END or a file read error");
+        }
+
+        // After the swap, loaded owns the old map and its destructor deletes it.
+        Airports.swap(loaded.Airports);
+        Flights.swap(loaded.Flights);
+    }
+
+    void SaveToFile(const std::string& filename) {
+        // Validate before opening the file, since opening it truncates it.
+        for (const Airport* airport : Airports) {
+            if (!std::isfinite(airport->coordinates[0]) ||
+                !std::isfinite(airport->coordinates[1])) {
+                throw std::runtime_error("Cannot save non-finite airport coordinates");
             }
         }
-    };
-
-    const auto readQuoted = [&](std::string& value) {
-        in >> std::ws;
-        if (in.peek() != '"') {
-            invalid("expected a quoted string");
+        for (const Flight* flight : Flights) {
+            if (!std::isfinite(flight->timeOfFlight) ||
+                !std::isfinite(flight->costOfFlight)) {
+                throw std::runtime_error("Cannot save non-finite flight time or cost");
+            }
         }
-        readField(std::quoted(value));
-    };
 
-    const auto expect = [&](const char* expected) {
-        std::string token;
-        readField(token);
-        if (token != expected) {
-            invalid(std::string("expected ") + expected);
+        std::ofstream out(filename);
+        if (!out) {
+            throw std::runtime_error("Cannot open map file for writing: " + filename);
         }
-    };
+        out.imbue(std::locale::classic());
+        out << std::setprecision(std::numeric_limits<double>::max_digits10);
 
-    const auto readCount = [&]() {
-        long long count = 0;
-        readField(count);
-        if (count < 0) {
-            invalid("record count cannot be negative");
+        out << "AIRLINE_MAP_V1\n";
+        out << "AIRPORTS " << Airports.size() << '\n';
+        for (const Airport* airport : Airports) {
+            out << "A " << std::quoted(airport->name) << ' '
+                << std::quoted(airport->IATAcode) << ' '
+                << airport->coordinates[0] << ' '
+                << airport->coordinates[1] << '\n';
         }
-        return count;
-    };
 
-    expect("AIRLINE_MAP_V1");
-    expect("AIRPORTS");
-    const long long airportCount = readCount();
-
-    for (long long i = 0; i < airportCount; ++i) {
-        expect("A");
-
-        std::string name, iata;
-        double x = 0.0, y = 0.0;
-        readQuoted(name);
-        readQuoted(iata);
-        readField(x);
-        readField(y);
-
-        if (!std::isfinite(x) || !std::isfinite(y)) {
-            invalid("airport coordinates must be finite");
+        out << "FLIGHTS " << Flights.size() << '\n';
+        for (const Flight* flight : Flights) {
+            out << "F " << std::quoted(flight->Airport1->IATAcode) << ' '
+                << std::quoted(flight->Airport2->IATAcode) << ' '
+                << std::quoted(flight->airline.AirlineName) << ' '
+                << std::quoted(flight->airline.AirlineCode) << ' '
+                << flight->flightCodeNo << ' '
+                << flight->timeOfFlight << ' '
+                << flight->costOfFlight << '\n';
         }
-        loaded.CreateAirport(x, y, name, iata);
-    }
 
-    expect("FLIGHTS");
-    const long long flightCount = readCount();
-
-    for (long long i = 0; i < flightCount; ++i) {
-        expect("F");
-
-        std::string airport1, airport2, airlineName, airlineCode;
-        int flightCodeNo = 0;
-        double time = 0.0, cost = 0.0;
-
-        readQuoted(airport1);
-        readQuoted(airport2);
-        readQuoted(airlineName);
-        readQuoted(airlineCode);
-        readField(flightCodeNo);
-        readField(time);
-        readField(cost);
-
-        if (!std::isfinite(time) || !std::isfinite(cost)) {
-            invalid("flight time and cost must be finite");
-        }
-        loaded.CreateFlight(airport1, airport2, time, cost,
-                            Airline(airlineName, airlineCode), flightCodeNo);
-    }
-
-    expect("END");
-    if (!in.eof()) {
-        in >> std::ws;
-    }
-    if (in.bad() || !in.eof()) {
-        invalid("unexpected data after END or a file read error");
-    }
-
-    // After the swap, loaded owns the old map and its destructor deletes it.
-    Airports.swap(loaded.Airports);
-    Flights.swap(loaded.Flights);
-}
-
-void SaveToFile(const std::string& filename) {
-    // Validate before opening the file, since opening it truncates it.
-    for (const Airport* airport : Airports) {
-        if (!std::isfinite(airport->coordinates[0]) ||
-            !std::isfinite(airport->coordinates[1])) {
-            throw std::runtime_error("Cannot save non-finite airport coordinates");
+        out << "END\n";
+        out.close();  // Check for failures during the final flush as well.
+        if (!out) {
+            throw std::runtime_error("Failed to write map file: " + filename);
         }
     }
-    for (const Flight* flight : Flights) {
-        if (!std::isfinite(flight->timeOfFlight) ||
-            !std::isfinite(flight->costOfFlight)) {
-            throw std::runtime_error("Cannot save non-finite flight time or cost");
-        }
-    }
-
-    std::ofstream out(filename);
-    if (!out) {
-        throw std::runtime_error("Cannot open map file for writing: " + filename);
-    }
-    out.imbue(std::locale::classic());
-    out << std::setprecision(std::numeric_limits<double>::max_digits10);
-
-    out << "AIRLINE_MAP_V1\n";
-    out << "AIRPORTS " << Airports.size() << '\n';
-    for (const Airport* airport : Airports) {
-        out << "A " << std::quoted(airport->name) << ' '
-            << std::quoted(airport->IATAcode) << ' '
-            << airport->coordinates[0] << ' '
-            << airport->coordinates[1] << '\n';
-    }
-
-    out << "FLIGHTS " << Flights.size() << '\n';
-    for (const Flight* flight : Flights) {
-        out << "F " << std::quoted(flight->Airport1->IATAcode) << ' '
-            << std::quoted(flight->Airport2->IATAcode) << ' '
-            << std::quoted(flight->airline.AirlineName) << ' '
-            << std::quoted(flight->airline.AirlineCode) << ' '
-            << flight->flightCodeNo << ' '
-            << flight->timeOfFlight << ' '
-            << flight->costOfFlight << '\n';
-    }
-
-    out << "END\n";
-    out.close();  // Check for failures during the final flush as well.
-    if (!out) {
-        throw std::runtime_error("Failed to write map file: " + filename);
-    }
-}
 
 private:
     std::vector<Airport*> Airports;
