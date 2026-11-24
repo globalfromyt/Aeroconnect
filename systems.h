@@ -117,6 +117,20 @@ public:
         }
         return totalCost;
     }
+
+    void PrintRoute() {
+        std::cout << Airports.front()->IATAcode;
+
+        for (std::size_t i = 0; i < Flights.size(); ++i) {
+            const Flight* flight = Flights[i];
+            std::cout << " -> " << flight->airline.AirlineCode
+                    << flight->flightCodeNo
+                    << " -> " << Airports[i + 1]->IATAcode;
+        }
+
+        std::cout << "\nTotal flight time: " << GetTotalFlightTime()
+                << "\nTotal cost: " << GetTotalCost() << '\n';
+    }
 };
 
 

@@ -119,6 +119,14 @@ LOAD state behavior
 
 PLAY state behavior
 - multiple commands are available to the user: CREATE, DELETE, FASTESTROUTE, CHEAPESTROUTE, INFO, SAVE, EXIT. each function may have 0 or multiple parameters marked as <param> and ?<param> for optional parameters. If an invalid command is entered, or CANCEL is called at any time, return to PLAY state
-- - CREATE <"Airport"/"Flight">: is the user calls CREATE Airport, prompt the user for all 4 parameters of the airport constructor.
+- - CREATE <"Airport"/"Flight">: 
+- - - if the user calls CREATE Airport, prompt the user for all 4 parameters of the CreateAirport method and then call it.
+- - - if the user calls CREATE Flight, prompt the user for all 6 parameters of the CreateFlight method (using the IATA code as text for airports and the AirlineCode as text for the airline), then calls it.
+
+- - DELETE <code>
+- - - Check if the code is an airport IATA code or a 2-letter-and-3-digit flight code. Then delete the corresponding airport or flight with the DeleteAirport or DeleteFlight methods.
+
+- - FASTESTROUTE <airport1code> <airport2code>
+- - - make sure both airports exist, then call FindFastestRoute() on them. if any error e arises, print out e.what() and return to PLAY. Otherwise, grab the returned Route object, and print the route.
 
 */
